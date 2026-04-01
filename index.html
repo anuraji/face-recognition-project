@@ -1,0 +1,715 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>FaceAI — Real-Time Recognition</title>
+  <script src="https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Orbitron:wght@400;700;900&display=swap" rel="stylesheet"/>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --cyan: #00f5ff;
+      --green: #39ff14;
+      --pink: #ff2d78;
+      --dark: #020b14;
+      --panel: rgba(0, 20, 40, 0.85);
+      --border: rgba(0, 245, 255, 0.25);
+      --font-mono: 'Share Tech Mono', monospace;
+      --font-title: 'Orbitron', sans-serif;
+    }
+
+    body {
+      background: var(--dark);
+      color: var(--cyan);
+      font-family: var(--font-mono);
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+
+    /* Animated grid background */
+    body::before {
+      content: '';
+      position: fixed;
+      inset: 0;
+      background-image:
+        linear-gradient(rgba(0,245,255,0.04) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(0,245,255,0.04) 1px, transparent 1px);
+      background-size: 40px 40px;
+      animation: gridScroll 20s linear infinite;
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    @keyframes gridScroll {
+      0% { background-position: 0 0; }
+      100% { background-position: 40px 40px; }
+    }
+
+    /* Scanline overlay */
+    body::after {
+      content: '';
+      position: fixed;
+      inset: 0;
+      background: repeating-linear-gradient(
+        0deg,
+        transparent,
+        transparent 2px,
+        rgba(0,0,0,0.08) 2px,
+        rgba(0,0,0,0.08) 4px
+      );
+      pointer-events: none;
+      z-index: 999;
+    }
+
+    header {
+      position: relative;
+      z-index: 10;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 18px 36px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(0,0,0,0.5);
+      backdrop-filter: blur(10px);
+    }
+
+    .logo {
+      font-family: var(--font-title);
+      font-size: 1.4rem;
+      font-weight: 900;
+      letter-spacing: 4px;
+      color: var(--cyan);
+      text-shadow: 0 0 20px var(--cyan), 0 0 40px rgba(0,245,255,0.3);
+    }
+
+    .logo span { color: var(--pink); }
+
+    .status-bar {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      font-size: 0.7rem;
+      letter-spacing: 2px;
+    }
+
+    .status-dot {
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      background: #ff2d78;
+      box-shadow: 0 0 8px #ff2d78;
+      animation: pulse 1.5s ease-in-out infinite;
+    }
+    .status-dot.active {
+      background: var(--green);
+      box-shadow: 0 0 8px var(--green);
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.5; transform: scale(0.8); }
+    }
+
+    .main {
+      position: relative;
+      z-index: 5;
+      display: grid;
+      grid-template-columns: 1fr 300px;
+      gap: 20px;
+      padding: 24px 36px;
+      max-width: 1400px;
+      margin: 0 auto;
+    }
+
+    /* Video area */
+    .camera-section {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .camera-wrapper {
+      position: relative;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      overflow: hidden;
+      background: #000;
+      box-shadow: 0 0 40px rgba(0,245,255,0.1), inset 0 0 60px rgba(0,0,0,0.5);
+    }
+
+    /* Corner decorations */
+    .camera-wrapper::before, .camera-wrapper::after {
+      content: '';
+      position: absolute;
+      width: 20px; height: 20px;
+      z-index: 20;
+    }
+    .camera-wrapper::before {
+      top: -1px; left: -1px;
+      border-top: 2px solid var(--cyan);
+      border-left: 2px solid var(--cyan);
+    }
+    .camera-wrapper::after {
+      bottom: -1px; right: -1px;
+      border-bottom: 2px solid var(--cyan);
+      border-right: 2px solid var(--cyan);
+    }
+
+    #videoEl {
+      width: 100%;
+      display: block;
+      transform: scaleX(-1); /* mirror effect */
+    }
+
+    #overlay {
+      position: absolute;
+      top: 0; left: 0;
+      width: 100%; height: 100%;
+      transform: scaleX(-1);
+    }
+
+    /* Targeting reticle */
+    .reticle {
+      position: absolute;
+      top: 50%; left: 50%;
+      transform: translate(-50%, -50%);
+      width: 60px; height: 60px;
+      pointer-events: none;
+      z-index: 15;
+      opacity: 0.3;
+    }
+    .reticle::before, .reticle::after {
+      content: '';
+      position: absolute;
+      border: 1px solid var(--cyan);
+    }
+    .reticle::before {
+      top: 0; left: 50%; transform: translateX(-50%);
+      width: 1px; height: 100%;
+    }
+    .reticle::after {
+      top: 50%; left: 0; transform: translateY(-50%);
+      width: 100%; height: 1px;
+    }
+
+    /* Buttons */
+    .controls {
+      display: flex;
+      gap: 12px;
+    }
+
+    .btn {
+      flex: 1;
+      padding: 12px 20px;
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      letter-spacing: 3px;
+      text-transform: uppercase;
+      background: transparent;
+      border: 1px solid var(--cyan);
+      color: var(--cyan);
+      cursor: pointer;
+      position: relative;
+      overflow: hidden;
+      transition: all 0.3s;
+    }
+
+    .btn::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      background: var(--cyan);
+      transform: translateX(-100%);
+      transition: transform 0.3s;
+      z-index: -1;
+    }
+
+    .btn:hover {
+      color: var(--dark);
+      box-shadow: 0 0 20px rgba(0,245,255,0.4);
+    }
+    .btn:hover::before { transform: translateX(0); }
+
+    .btn.stop {
+      border-color: var(--pink);
+      color: var(--pink);
+    }
+    .btn.stop::before { background: var(--pink); }
+    .btn.stop:hover { color: var(--dark); }
+
+    .btn:disabled {
+      opacity: 0.3;
+      cursor: not-allowed;
+    }
+    .btn:disabled:hover::before { transform: translateX(-100%); }
+    .btn:disabled:hover { color: var(--cyan); box-shadow: none; }
+
+    /* Loading screen */
+    #loadingScreen {
+      position: absolute;
+      inset: 0;
+      background: rgba(2, 11, 20, 0.97);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      z-index: 50;
+      gap: 24px;
+    }
+
+    .loading-title {
+      font-family: var(--font-title);
+      font-size: 1rem;
+      letter-spacing: 4px;
+      color: var(--cyan);
+      animation: flicker 2s linear infinite;
+    }
+
+    @keyframes flicker {
+      0%, 100% { opacity: 1; }
+      92% { opacity: 1; }
+      93% { opacity: 0.4; }
+      94% { opacity: 1; }
+      96% { opacity: 0.2; }
+      97% { opacity: 1; }
+    }
+
+    .loading-bar-wrap {
+      width: 260px;
+      height: 2px;
+      background: rgba(0,245,255,0.15);
+    }
+
+    #loadingBar {
+      height: 100%;
+      width: 0%;
+      background: var(--cyan);
+      box-shadow: 0 0 10px var(--cyan);
+      transition: width 0.3s ease;
+    }
+
+    #loadingText {
+      font-size: 0.65rem;
+      letter-spacing: 2px;
+      color: rgba(0,245,255,0.6);
+    }
+
+    /* Right panel */
+    .panel {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .panel-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 16px;
+      backdrop-filter: blur(8px);
+    }
+
+    .card-title {
+      font-family: var(--font-title);
+      font-size: 0.6rem;
+      letter-spacing: 4px;
+      color: rgba(0,245,255,0.5);
+      margin-bottom: 14px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .stat-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 10px;
+      font-size: 0.75rem;
+    }
+
+    .stat-label {
+      color: rgba(0,245,255,0.5);
+      letter-spacing: 1px;
+    }
+
+    .stat-value {
+      color: var(--cyan);
+      font-weight: bold;
+    }
+
+    .stat-value.highlight { color: var(--green); }
+    .stat-value.warn { color: #ffcc00; }
+    .stat-value.danger { color: var(--pink); }
+
+    /* Expression bars */
+    .expr-bar-wrap {
+      margin-bottom: 8px;
+    }
+
+    .expr-label-row {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.65rem;
+      margin-bottom: 4px;
+      color: rgba(0,245,255,0.7);
+    }
+
+    .expr-bar {
+      height: 3px;
+      background: rgba(255,255,255,0.07);
+      border-radius: 2px;
+      overflow: hidden;
+    }
+
+    .expr-fill {
+      height: 100%;
+      background: var(--cyan);
+      transition: width 0.4s ease;
+      border-radius: 2px;
+    }
+
+    /* Face log */
+    #faceLog {
+      font-size: 0.65rem;
+      color: rgba(0,245,255,0.6);
+      line-height: 1.8;
+      max-height: 160px;
+      overflow-y: auto;
+      letter-spacing: 1px;
+    }
+
+    #faceLog::-webkit-scrollbar { width: 3px; }
+    #faceLog::-webkit-scrollbar-track { background: transparent; }
+    #faceLog::-webkit-scrollbar-thumb { background: var(--cyan); border-radius: 2px; }
+
+    .log-entry { animation: fadeIn 0.3s ease; }
+    .log-time { color: var(--pink); margin-right: 6px; }
+
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateX(-8px); }
+      to { opacity: 1; transform: translateX(0); }
+    }
+
+    /* Face count badge */
+    #faceCount {
+      font-family: var(--font-title);
+      font-size: 2.5rem;
+      font-weight: 900;
+      color: var(--cyan);
+      text-shadow: 0 0 20px var(--cyan);
+      text-align: center;
+      line-height: 1;
+      margin: 8px 0;
+    }
+
+    /* Glitch effect for title */
+    .logo {
+      position: relative;
+    }
+
+    @media (max-width: 900px) {
+      .main { grid-template-columns: 1fr; }
+      header { padding: 14px 18px; }
+      .main { padding: 14px 18px; }
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <div class="logo">FACE<span>AI</span></div>
+  <div class="status-bar">
+    <div class="status-dot" id="statusDot"></div>
+    <span id="statusText">OFFLINE</span>
+    <span style="color:rgba(0,245,255,0.3)">|</span>
+    <span id="fpsClock">0 FPS</span>
+  </div>
+</header>
+
+<div class="main">
+
+  <!-- Camera Section -->
+  <div class="camera-section">
+    <div class="camera-wrapper">
+      <div id="loadingScreen">
+        <div class="loading-title">INITIALIZING NEURAL MODELS</div>
+        <div class="loading-bar-wrap"><div id="loadingBar"></div></div>
+        <div id="loadingText">LOADING...</div>
+      </div>
+      <div class="reticle"></div>
+      <video id="videoEl" autoplay muted playsinline></video>
+      <canvas id="overlay"></canvas>
+    </div>
+    <div class="controls">
+      <button class="btn" id="startBtn" disabled>▶ START CAMERA</button>
+      <button class="btn stop" id="stopBtn" disabled>■ STOP</button>
+    </div>
+  </div>
+
+  <!-- Right Panel -->
+  <div class="panel">
+
+    <!-- Live Count -->
+    <div class="panel-card">
+      <div class="card-title">FACE DETECTION</div>
+      <div id="faceCount">0</div>
+      <div style="text-align:center;font-size:0.6rem;letter-spacing:3px;color:rgba(0,245,255,0.4);margin-top:4px">FACES DETECTED</div>
+    </div>
+
+    <!-- Demographics -->
+    <div class="panel-card">
+      <div class="card-title">BIOMETRIC ANALYSIS</div>
+      <div class="stat-row">
+        <span class="stat-label">AGE ESTIMATE</span>
+        <span class="stat-value highlight" id="ageVal">—</span>
+      </div>
+      <div class="stat-row">
+        <span class="stat-label">GENDER</span>
+        <span class="stat-value" id="genderVal">—</span>
+      </div>
+      <div class="stat-row">
+        <span class="stat-label">CONFIDENCE</span>
+        <span class="stat-value warn" id="confVal">—</span>
+      </div>
+      <div class="stat-row">
+        <span class="stat-label">LANDMARKS</span>
+        <span class="stat-value highlight" id="landmarkVal">68 PTS</span>
+      </div>
+    </div>
+
+    <!-- Expressions -->
+    <div class="panel-card">
+      <div class="card-title">EXPRESSION MATRIX</div>
+      <div id="expressionBars"></div>
+    </div>
+
+    <!-- Log -->
+    <div class="panel-card">
+      <div class="card-title">ACTIVITY LOG</div>
+      <div id="faceLog"><span style="color:rgba(0,245,255,0.3)">Awaiting camera feed...</span></div>
+    </div>
+
+  </div>
+</div>
+
+<script>
+  const MODEL_URL = 'https://cdn.jsdelivr.net/gh/justadudewhohacks/face-api.js@0.22.2/weights';
+  const video = document.getElementById('videoEl');
+  const canvas = document.getElementById('overlay');
+  const startBtn = document.getElementById('startBtn');
+  const stopBtn = document.getElementById('stopBtn');
+  const loadingScreen = document.getElementById('loadingScreen');
+  const loadingBar = document.getElementById('loadingBar');
+  const loadingText = document.getElementById('loadingText');
+  const statusDot = document.getElementById('statusDot');
+  const statusText = document.getElementById('statusText');
+  const faceLog = document.getElementById('faceLog');
+
+  let animFrame, stream, isRunning = false;
+  let lastFps = 0, frameCount = 0, lastTime = Date.now();
+  const expressions = ['neutral','happy','sad','angry','fearful','disgusted','surprised'];
+  const exprColors = { happy:'#39ff14', surprised:'#ffcc00', angry:'#ff2d78', sad:'#64b5f6', neutral:'#00f5ff', fearful:'#ce93d8', disgusted:'#a5d6a7' };
+
+  // Build expression bars
+  const exprContainer = document.getElementById('expressionBars');
+  expressions.forEach(ex => {
+    exprContainer.innerHTML += `
+      <div class="expr-bar-wrap">
+        <div class="expr-label-row"><span>${ex.toUpperCase()}</span><span id="expr-${ex}-val">0%</span></div>
+        <div class="expr-bar"><div class="expr-fill" id="expr-${ex}" style="background:${exprColors[ex]};width:0%"></div></div>
+      </div>`;
+  });
+
+  function log(msg) {
+    const now = new Date();
+    const t = `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}:${String(now.getSeconds()).padStart(2,'0')}`;
+    const entry = document.createElement('div');
+    entry.className = 'log-entry';
+    entry.innerHTML = `<span class="log-time">${t}</span>${msg}`;
+    faceLog.insertBefore(entry, faceLog.firstChild);
+    while (faceLog.children.length > 20) faceLog.removeChild(faceLog.lastChild);
+  }
+
+  async function loadModels() {
+    const steps = [
+      { label: 'LOADING FACE DETECTOR...', fn: () => faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL), pct: 20 },
+      { label: 'LOADING LANDMARK MODEL...', fn: () => faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL), pct: 45 },
+      { label: 'LOADING EXPRESSION NET...', fn: () => faceapi.nets.faceExpressionNet.loadFromUri(MODEL_URL), pct: 70 },
+      { label: 'LOADING AGE/GENDER NET...', fn: () => faceapi.nets.ageGenderNet.loadFromUri(MODEL_URL), pct: 90 },
+    ];
+    for (const step of steps) {
+      loadingText.textContent = step.label;
+      await step.fn();
+      loadingBar.style.width = step.pct + '%';
+      await new Promise(r => setTimeout(r, 200));
+    }
+    loadingBar.style.width = '100%';
+    loadingText.textContent = 'MODELS READY';
+    await new Promise(r => setTimeout(r, 400));
+    loadingScreen.style.display = 'none';
+    startBtn.disabled = false;
+    log('Neural models initialized');
+  }
+
+  async function startCamera() {
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false });
+      video.srcObject = stream;
+      await new Promise(r => video.onloadedmetadata = r);
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      isRunning = true;
+      startBtn.disabled = true;
+      stopBtn.disabled = false;
+      statusDot.classList.add('active');
+      statusText.textContent = 'LIVE';
+      log('Camera stream started');
+      detect();
+    } catch(e) {
+      log('ERROR: ' + e.message);
+    }
+  }
+
+  function stopCamera() {
+    isRunning = false;
+    cancelAnimationFrame(animFrame);
+    if (stream) stream.getTracks().forEach(t => t.stop());
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    startBtn.disabled = false;
+    stopBtn.disabled = true;
+    statusDot.classList.remove('active');
+    statusText.textContent = 'OFFLINE';
+    document.getElementById('faceCount').textContent = '0';
+    document.getElementById('ageVal').textContent = '—';
+    document.getElementById('genderVal').textContent = '—';
+    document.getElementById('confVal').textContent = '—';
+    expressions.forEach(ex => {
+      document.getElementById(`expr-${ex}`).style.width = '0%';
+      document.getElementById(`expr-${ex}-val`).textContent = '0%';
+    });
+    log('Camera stopped');
+  }
+
+  async function detect() {
+    if (!isRunning) return;
+    const opts = new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.5 });
+    const detections = await faceapi
+      .detectAllFaces(video, opts)
+      .withFaceLandmarks()
+      .withFaceExpressions()
+      .withAgeAndGender();
+
+    // FPS
+    frameCount++;
+    const now = Date.now();
+    if (now - lastTime >= 1000) {
+      lastFps = frameCount;
+      frameCount = 0;
+      lastTime = now;
+      document.getElementById('fpsClock').textContent = lastFps + ' FPS';
+    }
+
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    document.getElementById('faceCount').textContent = detections.length;
+
+    if (detections.length > 0) {
+      const d = detections[0];
+      const box = d.detection.box;
+
+      // Draw detection box (cyan)
+      ctx.strokeStyle = 'rgba(0,245,255,0.9)';
+      ctx.lineWidth = 1.5;
+      ctx.shadowColor = '#00f5ff';
+      ctx.shadowBlur = 10;
+      ctx.strokeRect(box.x, box.y, box.width, box.height);
+      ctx.shadowBlur = 0;
+
+      // Corner accents
+      const cs = 14;
+      ctx.strokeStyle = '#00f5ff';
+      ctx.lineWidth = 2.5;
+      ctx.shadowColor = '#00f5ff';
+      ctx.shadowBlur = 8;
+      [[box.x, box.y, cs, 0, 0, cs],
+       [box.x+box.width, box.y, -cs, 0, 0, cs],
+       [box.x, box.y+box.height, cs, 0, 0, -cs],
+       [box.x+box.width, box.y+box.height, -cs, 0, 0, -cs]].forEach(([x,y,dx,dy,dx2,dy2]) => {
+        ctx.beginPath(); ctx.moveTo(x,y); ctx.lineTo(x+dx,y+dy); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(x,y); ctx.lineTo(x+dx2,y+dy2); ctx.stroke();
+      });
+      ctx.shadowBlur = 0;
+
+      // Draw landmarks (small dots)
+      const lm = d.landmarks.positions;
+      ctx.fillStyle = 'rgba(0,245,255,0.5)';
+      lm.forEach(pt => {
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, 1.2, 0, Math.PI*2);
+        ctx.fill();
+      });
+
+      // Age/gender label
+      const age = Math.round(d.age);
+      const gender = d.gender.toUpperCase();
+      const gConf = Math.round(d.genderProbability * 100);
+      ctx.fillStyle = 'rgba(0,20,40,0.8)';
+      ctx.fillRect(box.x, box.y - 26, box.width, 24);
+      ctx.fillStyle = '#00f5ff';
+      ctx.font = '11px Share Tech Mono';
+      ctx.fillText(`${gender} · ${age}y · ${gConf}%`, box.x + 6, box.y - 9);
+
+      // Additional face boxes for others
+      for (let i = 1; i < detections.length; i++) {
+        const b = detections[i].detection.box;
+        ctx.strokeStyle = 'rgba(255,45,120,0.7)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(b.x, b.y, b.width, b.height);
+      }
+
+      // Update panel
+      document.getElementById('ageVal').textContent = age + ' YRS';
+      document.getElementById('genderVal').textContent = gender;
+      document.getElementById('confVal').textContent = gConf + '%';
+
+      // Expressions
+      const expr = d.expressions;
+      expressions.forEach(ex => {
+        const val = expr[ex] || 0;
+        const pct = Math.round(val * 100);
+        document.getElementById(`expr-${ex}`).style.width = pct + '%';
+        document.getElementById(`expr-${ex}-val`).textContent = pct + '%';
+      });
+
+      // Dominant expression
+      const dom = Object.entries(expr).sort((a,b)=>b[1]-a[1])[0];
+      if (dom[1] > 0.5 && Math.random() < 0.02) {
+        log(`Face detected — ${dom[0].toUpperCase()} (${Math.round(dom[1]*100)}%)`);
+      }
+    } else {
+      document.getElementById('ageVal').textContent = '—';
+      document.getElementById('genderVal').textContent = '—';
+      document.getElementById('confVal').textContent = '—';
+      expressions.forEach(ex => {
+        document.getElementById(`expr-${ex}`).style.width = '0%';
+        document.getElementById(`expr-${ex}-val`).textContent = '0%';
+      });
+    }
+
+    animFrame = requestAnimationFrame(detect);
+  }
+
+  startBtn.addEventListener('click', startCamera);
+  stopBtn.addEventListener('click', stopCamera);
+
+  // Init
+  loadModels().catch(e => {
+    loadingText.textContent = 'ERROR: ' + e.message;
+    loadingBar.style.background = '#ff2d78';
+  });
+</script>
+</body>
+</html>
